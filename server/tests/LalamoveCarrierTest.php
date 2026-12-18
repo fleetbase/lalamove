@@ -331,7 +331,7 @@ test('lalamove: when Lalamove does not answer a booking, nobody says "booked" an
     ($this->connect)();
     [$order] = ($this->packed)();
     $this->api->fails['POST /v3/orders'] = [503, ['message' => 'Service unavailable']];
-    expect(fn () => ($this->ship)($order))->toThrow(RuntimeException::class, 'not known whether the order was placed');
+    expect(fn () => ($this->ship)($order))->toThrow(RuntimeException::class, 'not known whether it took');
 });
 
 /* ── Cancelling ──────────────────────────────────────────────────────── */
@@ -538,6 +538,8 @@ test('lalamove: an order the customer service cancels and replaces goes on under
     // what happens to the new order reaches the shipment, by a call and by asking; voiding cancels the new order
     ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $new, 'status' => 'ON_GOING', 'driverId' => '7'], 'updatedAt' => $at(60)])->assertJson(['updated' => 1]);
     $this->api->orders[$new]['status'] = 'PICKED_UP';
+    // Pallet takes a status only from an event that is not older than the last one: the asking happens after the call
+    $this->travel(2)->minutes();
     expect(CarrierTracking::poll($moved->fresh(), false))->carrier_status->toBe('in_transit')->tracking_url->toBe("https://share.sandbox.lalamove.com/?SG{$new}");
 
     // an order that was replaced while Pallet only asks (no call reached it) is followed by the extension's own memory
