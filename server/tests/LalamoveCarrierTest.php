@@ -173,6 +173,8 @@ test('lalamove: live keys go to the live system, and an address Lalamove cannot 
     $this->api->fails['PATCH /v3/webhook'] = FakeLalamove::error(422, 'ERR_INVALID_FIELD', 'Invalid field', 'url');
     $account = ($this->connect)(['is_sandbox' => false]);
     expect($account->status)->toBe('connected')->and($account->status_message)->toBe('Lalamove Singapore · Singapore')
+        // and the account says that Lalamove will be asked instead of telling
+        ->and(data_get($account->fresh()->meta, 'note'))->toContain('could not reach this server')->toContain('/lalamove/webhooks/' . $account->public_id)
         ->and(array_unique(array_column($this->api->calls, 3)))->toBe(['rest.lalamove.com']);
 });
 
@@ -325,8 +327,11 @@ test('lalamove: when Lalamove does not answer a booking, nobody says "booked" an
     $this->api->fails = [];
     expect(fn () => $driver->book(($this->account)(), $request, $rate))->toThrow(CarrierException::class, 'An earlier try to place this order got no answer')
         ->and($this->api->orders)->toBe([])
-        // a new try by Pallet has a reference of its own
-        ->and($driver->book(($this->account)(), ($this->request)(), $rate)->reference)->not->toBeEmpty();
+        // Pallet asks for the booking of that reference before it books again: there is none to give
+        ->and($driver->find(($this->account)(), $request->reference))->toBeNull()
+        // another shipment has a reference of its own, and an order Lalamove did answer is found by its reference
+        ->and($driver->book(($this->account)(), $other = ($this->request)(), $rate)->reference)->not->toBeEmpty()
+        ->and($driver->find(($this->account)(), $other->reference)?->reference)->toBe((string) DB::table('lalamove_orders')->where('reference', $other->reference)->value('order_id'));
     // through Pallet the person sees that it could not be reached and nothing ships
     ($this->connect)();
     [$order] = ($this->packed)();
@@ -504,7 +509,7 @@ test('lalamove: calls bring the driver, a new price and the proof, and one that 
 
     ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', $about('PICKED_UP') + ['updatedAt' => $at(10)])->assertJson(['updated' => 1]);
     // "accepted" arriving after "picked up": Lalamove does not promise the order of its calls
-    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', $about('ON_GOING') + ['updatedAt' => $at(2)])->assertStatus(200)->assertJson(['updated' => 0]);
+    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', $about('ON_GOING') + ['updatedAt' => $at(2)])->assertStatus(200);
     expect($shipment->fresh())->carrier_status->toBe('in_transit')->status->toBe('shipped');
 
     ($this->hook)($account->public_id, 'ORDER_AMOUNT_CHANGED', $about('PICKED_UP', ['price' => ['totalPrice' => '18.70', 'currency' => 'SGD', 'subtotal' => '15.20', 'priorityFee' => '3.50']]) + ['updatedAt' => $at(11)])->assertJson(['updated' => 1]);
@@ -526,11 +531,10 @@ test('lalamove: an order the customer service cancels and replaces goes on under
     // Lalamove cancels the old order itself, makes the new one, and only then says that one replaced the other
     $this->api->orders[$new] = ['orderId' => $new, 'status' => 'ASSIGNING_DRIVER', 'driverId' => '', 'shareLink' => "https://share.sandbox.lalamove.com/?SG{$new}"] + $this->api->orders[$old];
     $this->api->orders[$old]['status'] = 'CANCELED';
-    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $old, 'status' => 'CANCELED', 'previousStatus' => 'ON_GOING', 'cancelParty' => 'LALAMOVE_CUSTOMER_SUPPORT', 'cancelReason' => 'Other'], 'updatedAt' => $at(1)])->assertStatus(200)->assertJson(['updated' => 0]);
+    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $old, 'status' => 'CANCELED', 'previousStatus' => 'ON_GOING', 'cancelParty' => 'LALAMOVE_CUSTOMER_SUPPORT', 'cancelReason' => 'Other'], 'updatedAt' => $at(1)])->assertStatus(200)->assertJson(['updated' => 1]);
     ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $new, 'status' => 'ASSIGNING_DRIVER'], 'updatedAt' => $at(1)])->assertStatus(200);
-    // in between, the booking is not called off: not by the call, and not by asking
-    expect($shipment->fresh())->carrier_state->toBe('booked')->carrier_status->toBe('pending')
-        ->and(CarrierTracking::poll($shipment->fresh(), false))->carrier_state->toBe('booked')->carrier_status->toBe('pending');
+    // in between the booking is called off, as Lalamove said; the shipment itself is not cancelled, so it can come back
+    expect($shipment->fresh())->carrier_state->toBe('voided')->carrier_status->toBe('cancelled')->status->not->toBe('cancelled');
     ($this->hook)($account->public_id, 'ORDER_REPLACED', ['order' => ['orderId' => $new], 'prevOrderId' => $old, 'updatedAt' => $at(2)])->assertJson(['updated' => 1]);
     $moved = $shipment->fresh();
     expect($moved)->carrier_reference->toBe($new)->carrier_state->toBe('booked')->and(CarrierEvent::where('shipment_uuid', $shipment->uuid)->pluck('description')->all())->toContain("Lalamove replaced the order by {$new}");
@@ -563,11 +567,8 @@ test('lalamove: an order the user cancels at Lalamove, or one Lalamove cancels w
     [$other] = ($this->packed)();
     $next    = ($this->ship)($other);
     $this->api->orders[$next->carrier_reference]['status'] = 'CANCELED';
-    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $next->carrier_reference, 'status' => 'CANCELED', 'cancelParty' => 'LALAMOVE_CUSTOMER_SUPPORT'], 'updatedAt' => now()->utc()->format('Y-m-d\TH:i:s.00\Z')])->assertJson(['updated' => 0]);
-    expect(CarrierTracking::poll($next->fresh(), false)->carrier_status)->toBe('pending');
-    // two minutes on and no replacement was announced: the next ask finds it cancelled
-    $this->travel(3)->minutes();
-    expect(CarrierTracking::poll($next->fresh(), false))->carrier_status->toBe('cancelled')->carrier_state->toBe('voided');
+    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $next->carrier_reference, 'status' => 'CANCELED', 'cancelParty' => 'LALAMOVE_CUSTOMER_SUPPORT'], 'updatedAt' => now()->utc()->format('Y-m-d\TH:i:s.00\Z')])->assertJson(['updated' => 1]);
+    expect($next->fresh())->carrier_status->toBe('cancelled')->carrier_state->toBe('voided');
 });
 
 /* ── What Lalamove's refusals become ─────────────────────────────────── */

@@ -6,7 +6,6 @@ use Fleetbase\Lalamove\Api\WebhookEvent;
 use Fleetbase\Lalamove\Support\Connection;
 use Fleetbase\Lalamove\Webhooks\Hub;
 use Fleetbase\Pallet\Carriers\Carriers;
-use Fleetbase\Pallet\Models\CarrierAccount;
 use Fleetbase\Pallet\Support\CarrierAccounts;
 use Fleetbase\Pallet\Support\CarrierTracking;
 
@@ -26,14 +25,10 @@ class Bridge
     /** A carrier account of Pallet as a connection, by its public id; null for another product's id or an account that is off. */
     public static function connection(string $id): ?Connection
     {
-        if (!str_starts_with($id, 'carrier_account_') || !CarrierAccounts::ready()) {
+        $context = str_starts_with($id, 'carrier_account_') ? CarrierAccounts::account(LalamoveCarrier::KEY, $id) : null;
+        if (!$context) {
             return null;
         }
-        $account = CarrierAccount::where('carrier', LalamoveCarrier::KEY)->where('public_id', $id)->first();
-        if (!$account || !$account->is_enabled) {
-            return null;
-        }
-        $context = CarrierAccounts::context($account);
 
         return new Connection($context->id, $context->companyUuid, (string) $context->credential('api_key', ''), (string) $context->credential('api_secret', ''), strtoupper((string) $context->credential('market', '')), $context->isSandbox, $context->timeout);
     }

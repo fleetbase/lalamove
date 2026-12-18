@@ -3,7 +3,6 @@
 namespace Fleetbase\Lalamove\Support;
 
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -18,9 +17,6 @@ class Orders
     public const PLACING = 'placing';
     public const PLACED  = 'placed';
     public const UNKNOWN = 'unknown';
-
-    /** How long after Lalamove cancelled an order itself a replacement is still waited for. */
-    public const REPLACEMENT_SECONDS = 120;
 
     private static ?bool $isReady = null;
 
@@ -76,14 +72,6 @@ class Orders
         return self::ready() ? self::table()->where(['company_uuid' => $companyUuid, 'order_id' => $orderId])->orderByDesc('id')->first() : null;
     }
 
-    /** Lalamove cancelled the order itself: a replacement may be on its way. */
-    public static function cancelledByLalamove(string $companyUuid, string $orderId): void
-    {
-        if (self::ready()) {
-            self::table()->where(['company_uuid' => $companyUuid, 'order_id' => $orderId])->whereNull('cancelled_at')->update(['cancelled_at' => now(), 'updated_at' => now()]);
-        }
-    }
-
     /** The order goes on under another id. */
     public static function replaced(string $companyUuid, string $orderId, string $by): void
     {
@@ -107,30 +95,5 @@ class Orders
         }
 
         return $now;
-    }
-
-    /** Lalamove cancelled it a moment ago and has not said yet whether another order takes its place. */
-    public static function awaitsReplacement(string $companyUuid, string $orderId): bool
-    {
-        $row = self::ofOrder($companyUuid, $orderId);
-
-        return $row && !$row->replaced_by && $row->cancelled_at && Carbon::parse($row->cancelled_at)->diffInSeconds(now(), true) < self::REPLACEMENT_SECONDS;
-    }
-
-    /**
-     * Whether an event is older than one already taken for the order. Lalamove's calls can come out of order, and a
-     * late "driver accepted" must not undo "picked up". The newest time is kept.
-     */
-    public static function isStale(string $companyUuid, string $orderId, ?Carbon $at): bool
-    {
-        if (!$at || !($row = self::ofOrder($companyUuid, $orderId))) {
-            return false;
-        }
-        if ($row->event_at && Carbon::parse($row->event_at)->gt($at)) {
-            return true;
-        }
-        self::table()->where('id', $row->id)->update(['event_at' => $at->copy()->utc()->toDateTimeString()]);
-
-        return false;
     }
 }

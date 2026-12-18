@@ -181,7 +181,9 @@ class LalamoveCarrier extends BaseCarrier
             if ($failed->isCredentials()) {
                 throw self::refusal($failed);
             }
-            report($failed);
+
+            // connected, but: the keys work and Lalamove will not be telling
+            throw CarrierException::notice('Lalamove could not reach this server at ' . Hub::url($account->id) . ', so it will not send updates. Orders are still followed: Pallet asks Lalamove for each one every few minutes.');
         }
     }
 
@@ -406,7 +408,7 @@ class LalamoveCarrier extends BaseCarrier
         return $currency !== '' && is_numeric($total) ? [$carrier->minor($total, $currency), $currency] : [null, null];
     }
 
-    private function booking(array $order, Rate $rate, bool $hasProof): Booking
+    private function booking(array $order, ?Rate $rate, bool $hasProof): Booking
     {
         [$amount, $currency] = self::money($order, $this);
         $status = (string) ($order['status'] ?? 'ASSIGNING_DRIVER');
@@ -416,10 +418,25 @@ class LalamoveCarrier extends BaseCarrier
             trackingUrl: ($order['shareLink'] ?? null) ?: null,
             amount: $amount,
             currency: $currency,
-            service: $rate->service,
+            service: $rate?->service ?? (($order['serviceType'] ?? null) ?: null),
             status: self::STATUSES[$status] ?? TrackingStatus::PENDING,
-            meta: ['quotation_id' => $order['quotationId'] ?? $rate->id, 'proof' => $hasProof, 'scheduled_at' => $rate->meta['schedule_at'] ?? null],
+            meta: ['quotation_id' => $order['quotationId'] ?? $rate?->id, 'proof' => $hasProof, 'scheduled_at' => $rate?->meta['schedule_at'] ?? (($order['scheduleAt'] ?? null) ?: null)],
         );
+    }
+
+    /**
+     * The order a reference became, when Lalamove answered and Pallet never heard of it. Lalamove cannot be asked by
+     * a sender's reference: a try it never answered stays unknown, and `book()` says so.
+     */
+    public function find(Account $account, string $reference): ?Booking
+    {
+        $known = Orders::find($account->companyUuid, $reference);
+        if (!$known || !$known->order_id) {
+            return null;
+        }
+        $client = $this->client($account);
+
+        return $this->booking($this->ask(fn () => $client->getOrder((string) $known->order_id)), null, (bool) $account->credential('proof', false));
     }
 
     public function book(Account $account, ShipmentRequest $request, Rate $rate): Booking
@@ -432,7 +449,7 @@ class LalamoveCarrier extends BaseCarrier
             return $this->booking($this->ask(fn () => $client->getOrder((string) $known->order_id)), $rate, $hasProof);
         }
         if ($known) {
-            throw CarrierException::refused("An earlier try to place this order got no answer from Lalamove, so there may be an order already. Look for {$request->number} in Lalamove’s Partner Portal and cancel it there if it exists; then ship again with a new rate.");
+            throw CarrierException::refused("An earlier try to place this order got no answer from Lalamove, so there may be an order already. Look for {$request->number} in Lalamove’s Partner Portal and cancel it there if it exists; then cancel this shipment and ship the order again.");
         }
         $stops = array_values((array) ($rate->meta['stops'] ?? []));
         if (!$rate->id || count($stops) < 2) {
@@ -503,12 +520,10 @@ class LalamoveCarrier extends BaseCarrier
 
     private static function when(?string $at, ?string $seconds = null): Carbon
     {
-        // in the application's own timezone: Pallet stores the clock time it is given
-        $zone = config('app.timezone', 'UTC');
         try {
-            return ($at ? Carbon::parse($at) : ($seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now()))->setTimezone($zone);
+            return $at ? Carbon::parse($at) : ($seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now());
         } catch (\Throwable) {
-            return ($seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now())->setTimezone($zone);
+            return $seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now();
         }
     }
 
@@ -530,9 +545,7 @@ class LalamoveCarrier extends BaseCarrier
         if (!$driver || !array_filter([$driver['name'] ?? null, $driver['phone'] ?? null, $driver['plateNumber'] ?? null])) {
             return null;
         }
-        $photo = ($driver['photo'] ?? null) ?: null;
-
-        return ['name' => ($driver['name'] ?? null) ?: null, 'phone' => ($driver['phone'] ?? null) ?: null, 'vehicle' => null, 'plate' => ($driver['plateNumber'] ?? null) ?: null, 'photo_url' => $photo, 'photo' => $photo];
+        return ['name' => ($driver['name'] ?? null) ?: null, 'phone' => ($driver['phone'] ?? null) ?: null, 'vehicle' => null, 'plate' => ($driver['plateNumber'] ?? null) ?: null, 'photo_url' => ($driver['photo'] ?? null) ?: null];
     }
 
     /**
@@ -576,8 +589,6 @@ class LalamoveCarrier extends BaseCarrier
             // Lalamove cancels an order and makes another in its place when it has to change one a driver accepted
             if ($new = Orders::replacementOf($account->companyUuid, $booking->reference)) {
                 $order = $this->ask(fn () => $client->getOrder($new));
-            } elseif (Orders::awaitsReplacement($account->companyUuid, $booking->reference)) {
-                return new Tracking(TrackingStatus::PENDING, reference: $booking->reference);
             }
         }
         $driver = null;
@@ -611,9 +622,6 @@ class LalamoveCarrier extends BaseCarrier
         if ($orderId === null || $event->type === WebhookEvent::WALLET_CHANGED) {
             return null;
         }
-        if (Orders::isStale($companyUuid, $orderId, $at)) {
-            return null;
-        }
         $state = (string) ($order['status'] ?? '');
         switch ($event->type) {
             case WebhookEvent::DRIVER_ASSIGNED:
@@ -632,14 +640,8 @@ class LalamoveCarrier extends BaseCarrier
                 if (!isset(self::STATUSES[$state])) {
                     return null;
                 }
-                $party = strtoupper((string) ($order['cancelParty'] ?? ''));
-                if ($state === 'CANCELED' && $party !== '' && $party !== 'USER') {
-                    // Lalamove cancelled it itself: it may be replacing the order, and says so a moment later. Until
-                    // then the booking is not called off; if nothing follows, the next ask finds it cancelled.
-                    Orders::cancelledByLalamove($companyUuid, $orderId);
-
-                    return null;
-                }
+                // a cancel by Lalamove itself may be the first half of a replacement: Pallet brings the booking back
+                // when ORDER_REPLACED follows, so it is passed on as it is
                 $reason = trim((string) ($order['cancelReason'] ?? ''));
                 $words  = self::WORDS[$state] . ($state === 'CANCELED' && $reason !== '' && strtolower($reason) !== 'other' ? ": {$reason}" : '');
 

@@ -10,7 +10,7 @@ Not open source. Keep this package out of the open-source repositories.
 - **Booking.** Places the order for the chosen quotation, with the warehouse as sender and the customer as recipient, the cartons listed in the remarks. The shipment gets Lalamove's order number, its tracking page (share link) and the price. Stock leaves Pallet when the driver has the goods, not when the order is placed.
 - **Cancelling.** Voiding the shipment cancels the order with Lalamove. Lalamove allows this while it looks for a driver and for five minutes after one accepted; afterwards the person is told to call Lalamove.
 - **Tracking.** By Lalamove's webhook (signature checked) and by asking every ten minutes as a net. Driver name, phone and plate show on the shipment; proof of delivery (photo or signature) is kept when Lalamove has it.
-- **Replaced orders.** When Lalamove's customer service cancels an order and makes another in its place, the shipment follows the new order number.
+- **Replaced orders.** When Lalamove's customer service cancels an order and makes another in its place, the shipment follows the new order number. Between the two calls the booking shows as cancelled by Lalamove; it comes back when Lalamove names the new order.
 - **A pickup time.** Above the rates, "Lalamove pickup time" asks for a scheduled order instead of one for now.
 - **Keys from Fleet-Ops.** If the organization already connected Lalamove in Fleet-Ops (an integrated vendor), the account form offers those keys, so they are typed once.
 
