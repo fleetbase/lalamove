@@ -1,0 +1,60 @@
+{
+    "name": "fleetbase/lalamove-api",
+    "version": "0.1.0",
+    "description": "Lalamove for Fleetbase: an on-demand courier for Pallet shipments",
+    "keywords": [
+        "fleetbase",
+        "fleetbase-extension",
+        "lalamove",
+        "courier",
+        "carrier",
+        "pallet"
+    ],
+    "license": "proprietary",
+    "authors": [
+        {
+            "name": "Fleetbase Pte Ltd.",
+            "email": "hello@fleetbase.io"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "fleetbase/core-api": "*"
+    },
+    "suggest": {
+        "fleetbase/pallet-api": "Lalamove as a shipping carrier for sales orders",
+        "fleetbase/fleetops-api": "An existing Lalamove connection's keys can be used instead of typing them again"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^10.0",
+        "pestphp/pest": "^3.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Fleetbase\\Lalamove\\": "server/src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Fleetbase\\Lalamove\\Tests\\": "server/tests/"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Fleetbase\\Lalamove\\Providers\\LalamoveServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "vendor-dir": "./server_vendor",
+        "sort-packages": true,
+        "preferred-install": "dist",
+        "allow-plugins": {
+            "pestphp/pest-plugin": true,
+            "php-http/discovery": true
+        }
+    }
+}

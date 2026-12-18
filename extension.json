@@ -1,0 +1,9 @@
+{
+    "name": "fleetbase/lalamove",
+    "version": "0.1.0",
+    "description": "Lalamove for Fleetbase: an on-demand courier for Pallet shipments",
+    "license": "proprietary",
+    "author": "Fleetbase Pte Ltd <hello@fleetbase.io>",
+    "engine": "package.json",
+    "api": "composer.json"
+}

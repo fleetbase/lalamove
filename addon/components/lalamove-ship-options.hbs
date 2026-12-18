@@ -1,0 +1,9 @@
+<div class="flex flex-row items-center space-x-2 text-sm mb-2" ...attributes>
+    <label class="text-gray-600 dark:text-gray-300" for="lalamove-schedule-at">Lalamove pickup time</label>
+    <input id="lalamove-schedule-at" type="datetime-local" class="form-input form-input-sm w-56" min={{this.earliest}} value={{this.scheduleAt}} {{on "change" this.setScheduleAt}} />
+    {{#if this.scheduleAt}}
+        <button type="button" class="btn btn-default btn-xs" {{on "click" this.clear}}>As soon as possible</button>
+    {{else}}
+        <span class="text-gray-500 dark:text-gray-400">As soon as possible</span>
+    {{/if}}
+</div>
