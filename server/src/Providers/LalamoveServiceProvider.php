@@ -2,13 +2,12 @@
 
 namespace Fleetbase\Lalamove\Providers;
 
-use Fleetbase\Lalamove\Pallet\Bridge;
+use Fleetbase\Lalamove\Carrier\Bridge;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Lalamove, for whichever Fleetbase products are installed. It serves Pallet today (a shipping carrier); the Fleet-Ops
- * half (an integrated vendor from the same client and the same keys) waits for Fleet-Ops to take vendors from
- * extensions, see docs/fleetops-proposal.md. Neither product is required.
+ * Lalamove, as a carrier of Fleetbase. The driver is registered with Fleetbase's carrier framework (core-api), and
+ * every module that books with carriers can use it: Pallet does today. No module is required.
  */
 class LalamoveServiceProvider extends ServiceProvider
 {
@@ -21,9 +20,8 @@ class LalamoveServiceProvider extends ServiceProvider
     {
         $this->loadRoutesFrom(__DIR__ . '/../routes.php');
         $this->loadMigrationsFrom(__DIR__ . '/../../migrations');
-        if (class_exists(\Fleetbase\Pallet\Carriers\Carriers::class)) {
+        if (class_exists(\Fleetbase\Carriers\Carriers::class)) {
             Bridge::register();
         }
-        // Fleet-Ops: nothing yet. When it has IntegratedVendors::register(), FleetOps\Bridge::register() goes here.
     }
 }

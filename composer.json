@@ -1,7 +1,7 @@
 {
     "name": "fleetbase/lalamove-api",
     "version": "0.1.0",
-    "description": "Lalamove for Fleetbase: an on-demand courier for Pallet shipments",
+    "description": "Lalamove for Fleetbase: an on-demand courier, as a carrier of Fleetbase",
     "keywords": [
         "fleetbase",
         "fleetbase-extension",
