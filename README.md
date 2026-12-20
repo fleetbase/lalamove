@@ -27,7 +27,7 @@ Adds Lalamove (on-demand courier, API v3) to Pallet as a shipping carrier. A per
 
 ## Requirements
 
-- Fleetbase with the carrier framework in `fleetbase/core-api` (`Fleetbase\Carriers`)
+- Fleetbase 0.10.0 or above (the carrier framework in `fleetbase/core-api`, `Fleetbase\Carriers`)
 - PHP 8.1 or above
 - Node.js 22 and pnpm for the console half
 
