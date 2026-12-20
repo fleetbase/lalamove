@@ -1,8 +1,20 @@
 # Lalamove for Fleetbase
 
-Adds Lalamove (on-demand courier, API v3) to Pallet as a shipping carrier. A person shipping a sales order sees a price per Lalamove vehicle, books one, and follows the driver from the shipment. There is no label: a driver comes to the warehouse.
+<p align="center">
+    <img src="assets/lalamove-logo.png" alt="Lalamove" width="300" />
+</p>
 
-Not open source. Keep this package out of the open-source repositories.
+<p align="center">
+    <strong>Lalamove for Fleetbase: on-demand courier quotes, orders, live driver tracking and proof of delivery in Pallet</strong>
+</p>
+
+<p align="center">
+    On-demand courier · Lalamove API v3 · Extension of <a href="https://github.com/fleetbase/pallet">Pallet</a>
+</p>
+
+---
+
+Adds Lalamove (on-demand courier, API v3) to Pallet as a shipping carrier. A person shipping a sales order sees a price per Lalamove vehicle, books one, and follows the driver from the shipment. There is no label: a driver comes to the warehouse.
 
 ## What it does
 
@@ -13,6 +25,40 @@ Not open source. Keep this package out of the open-source repositories.
 - **Replaced orders.** When Lalamove's customer service cancels an order and makes another in its place, the shipment follows the new order number. Between the two calls the booking shows as cancelled by Lalamove; it comes back when Lalamove names the new order.
 - **A pickup time.** Above the rates, "Lalamove pickup time" asks for a scheduled order instead of one for now.
 - **Keys from Fleet-Ops.** If the organization already connected Lalamove in Fleet-Ops (an integrated vendor), the account form offers those keys, so they are typed once.
+
+## Requirements
+
+- Fleetbase with the Pallet extension (`fleetbase/pallet-api`, `@fleetbase/pallet-engine`) and its carrier framework
+- PHP 8.1 or above
+- Node.js 22 and pnpm for the console half
+
+## Install
+
+This repository holds both halves of the extension: the PHP package `fleetbase/lalamove-api` (`server/`) and the Ember engine `@fleetbase/lalamove-engine` (`addon/`).
+
+In a Fleetbase development checkout, clone it beside the other extensions and link it:
+
+```bash
+git clone git@github.com:fleetbase/lalamove.git packages/lalamove
+```
+
+```bash
+node scripts/package-linker.mjs enable lalamove
+```
+
+```bash
+docker compose exec application composer update fleetbase/lalamove-api
+```
+
+```bash
+docker compose exec application php artisan migrate
+```
+
+```bash
+cd console && pnpm install
+```
+
+The migration adds one table, `lalamove_orders`. Restart the console's dev server afterwards so it picks up the new engine. Pallet then lists the carrier under Settings → Carriers as `lalamove`.
 
 ## Connect an account
 
@@ -48,8 +94,14 @@ Lalamove keeps one webhook address per key and market. If the same keys are used
 server/tests/lab.sh
 ```
 
-Runs the tests inside a copy of Pallet's test setup (SQLite, no network): 41 tests against a fake of Lalamove's API that checks every signature. See the script's header for the two folders it needs.
+Runs the tests inside a copy of Pallet's test setup (SQLite, no network): 41 tests against a fake of Lalamove's API that checks every signature. The script needs Pallet beside this folder (`packages/pallet`) and, the first time, `VENDOR=` pointing at a copy of Pallet with its dev dependencies installed; see its header.
 
 ## Not checked against Lalamove
 
 Everything was built from Lalamove's public documentation and its webhook guide (v1.5, April 2026). Nothing has been run against Lalamove's sandbox: no keys were used. Before going live, run one order through the sandbox and compare, above all, the webhook signature (it is computed over the body exactly as Lalamove sends it) and the list of vehicles per city.
+
+## License and trademarks
+
+Proprietary. Copyright Fleetbase Pte Ltd. This is a paid extension: do not publish it or copy it into the open-source Fleetbase repositories.
+
+Lalamove and the Lalamove logo are trademarks of their owner. They are used here only to name the service this extension connects to. This extension is not made, endorsed or supported by Lalamove.
