@@ -254,7 +254,7 @@ test('lalamove: rates are refused in plain words when something Lalamove needs i
     expect(($this->rates)($fine->fresh())['failures'][0])->kind->toBe('missing')->message->toContain('phone number');
     // a number that cannot be a phone number
     DB::table('places')->where('uuid', $this->place)->update(['phone' => '123']);
-    expect(($this->rates)($fine->fresh())['failures'][0])->kind->toBe('refused')->message->toBe('Lalamove needs the warehouse’s phone number with its country code, like +65…: the driver calls it.')
+    expect(($this->rates)($fine->fresh())['failures'][0])->kind->toBe('refused')->message->toStartWith('Lalamove needs a phone number for the pickup')->toEndWith(', with its country code, like +65…: the driver calls it.')
         ->and($this->api->called('POST'))->toBe([]);
     // a warehouse in a country Lalamove does not work in, and one in another market than the account's
     DB::table('places')->where('uuid', $this->place)->update(['phone' => '+6561234567', 'country' => 'DE']);

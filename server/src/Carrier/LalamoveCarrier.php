@@ -110,7 +110,7 @@ class LalamoveCarrier extends BaseCarrier
             countries: Markets::codes(),
             requires: [Requirement::FROM_POINT, Requirement::TO_POINT, Requirement::FROM_PHONE, Requirement::TO_PHONE],
             hasSandbox: true,
-            description: 'A driver collects at the warehouse and delivers the same day.',
+            description: 'A driver collects at the pickup and delivers the same day.',
             help: 'The keys are in Lalamove’s Partner Portal, under Developers. The wallet of the account has to hold credit before orders can be placed.',
             helpUrl: 'https://partnerportal.lalamove.com',
             timeout: 15,
@@ -374,9 +374,11 @@ class LalamoveCarrier extends BaseCarrier
         $from = Markets::phone($request->from->phone, $market);
         $to   = Markets::phone($request->to->phone, $market);
         if (!$from || !$to) {
-            $whose = $request->isReturn ? [!$from ? 'the customer’s' : null, !$to ? 'the warehouse’s' : null] : [!$from ? 'the warehouse’s' : null, !$to ? 'the customer’s' : null];
+            // named by what they are in the booking, whoever sends it: a warehouse, a shop or any place of an order
+            $stop  = fn (string $what, Address $address) => $what . ($address->name ? ' (' . Str::limit((string) $address->name, 40) . ')' : '');
+            $which = array_filter([!$from ? $stop('the pickup', $request->from) : null, !$to ? $stop('the drop-off', $request->to) : null]);
 
-            throw CarrierException::refused('Lalamove needs ' . implode(' and ', array_filter($whose)) . ' phone number with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
+            throw CarrierException::refused('Lalamove needs a phone number for ' . implode(' and ', $which) . ', with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
         }
 
         return [$from, $to];
@@ -448,7 +450,7 @@ class LalamoveCarrier extends BaseCarrier
         try {
             $order = $client->order(
                 (string) $rate->id,
-                ['stopId' => (string) $stops[0], 'name' => Str::limit((string) ($request->from->company ?: $request->from->name ?: 'Warehouse'), 60, ''), 'phone' => $from],
+                ['stopId' => (string) $stops[0], 'name' => Str::limit((string) ($request->from->company ?: $request->from->name ?: 'Pickup'), 60, ''), 'phone' => $from],
                 [['stopId' => (string) $stops[1], 'name' => Str::limit((string) ($request->to->name ?: $request->to->company ?: 'Customer'), 60, ''), 'phone' => $to, 'remarks' => Str::limit($remarks, 1500, '')]],
                 $hasProof,
                 ['reference' => $request->reference, 'number' => $request->number, 'platform' => 'fleetbase', 'product' => 'pallet'],

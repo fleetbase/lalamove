@@ -14,7 +14,7 @@
 
 ---
 
-Adds Lalamove (on-demand courier, API v3) to Pallet as a shipping carrier. A person shipping a sales order sees a price per Lalamove vehicle, books one, and follows the driver from the shipment. There is no label: a driver comes to the warehouse.
+Adds Lalamove (on-demand courier, API v3) to Pallet as a shipping carrier. A person shipping a sales order sees a price per Lalamove vehicle, books one, and follows the driver from the shipment. There is no label: a driver comes to the pickup.
 
 ## What it does
 
