@@ -378,7 +378,7 @@ class LalamoveCarrier extends BaseCarrier
             $stop  = fn (string $what, Address $address) => $what . ($address->name ? ' (' . Str::limit((string) $address->name, 40) . ')' : '');
             $which = array_filter([!$from ? $stop('the pickup', $request->from) : null, !$to ? $stop('the drop-off', $request->to) : null]);
 
-            throw CarrierException::refused('Lalamove needs a phone number for ' . implode(' and ', $which) . ', with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
+            throw CarrierException::refused('Lalamove needs a ' . Markets::name($market) . ' phone number for ' . implode(' and ', $which) . ', with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
         }
 
         return [$from, $to];
