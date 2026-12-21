@@ -75,12 +75,25 @@ class LalamoveCarrier extends BaseCarrier
         'ERR_TOO_MANY_STOPS'          => 'Lalamove takes fewer stops than this in one order.',
     ];
 
+    /** The carrier's mark as a square image, read once from the extension's own assets. */
+    private static function logo(): ?string
+    {
+        static $logo = false;
+        if ($logo === false) {
+            $bytes = @file_get_contents(__DIR__ . '/../../../assets/lalamove-icon.png');
+            $logo  = $bytes ? 'data:image/png;base64,' . base64_encode($bytes) : null;
+        }
+
+        return $logo;
+    }
+
     public function profile(): CarrierProfile
     {
         return new CarrierProfile(
             key: self::KEY,
             name: 'Lalamove',
             kind: CarrierProfile::COURIER,
+            logo: self::logo(),
             // one driver takes every carton of the shipment, so several parcels are one order
             capabilities: [Capability::RATES, Capability::BOOK, Capability::CANCEL, Capability::TRACK, Capability::LIVE_POSITION, Capability::PROOF, Capability::MULTI_PARCEL],
             fields: [
