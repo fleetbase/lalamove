@@ -4,19 +4,19 @@ use Fleetbase\Lalamove\Api\LalamoveClient;
 use Fleetbase\Lalamove\Api\LalamoveException;
 use Fleetbase\Lalamove\Api\Markets;
 use Fleetbase\Lalamove\Api\WebhookEvent;
-use Fleetbase\Lalamove\Pallet\Bridge;
-use Fleetbase\Lalamove\Pallet\LalamoveCarrier;
+use Fleetbase\Lalamove\Carrier\Bridge;
+use Fleetbase\Lalamove\Carrier\LalamoveCarrier;
 use Fleetbase\Lalamove\Support\Orders;
 use Fleetbase\Lalamove\Tests\Fakes\FakeLalamove;
 use Fleetbase\Lalamove\Webhooks\Hub;
-use Fleetbase\Pallet\Carriers\Account;
-use Fleetbase\Pallet\Carriers\Address;
-use Fleetbase\Pallet\Carriers\Booking;
-use Fleetbase\Pallet\Carriers\CarrierException;
-use Fleetbase\Pallet\Carriers\Carriers;
-use Fleetbase\Pallet\Carriers\Parcel;
-use Fleetbase\Pallet\Carriers\Rate;
-use Fleetbase\Pallet\Carriers\ShipmentRequest;
+use Fleetbase\Carriers\Account;
+use Fleetbase\Carriers\Address;
+use Fleetbase\Carriers\Booking;
+use Fleetbase\Carriers\CarrierException;
+use Fleetbase\Carriers\Carriers;
+use Fleetbase\Carriers\Parcel;
+use Fleetbase\Carriers\Rate;
+use Fleetbase\Carriers\ShipmentRequest;
 use Fleetbase\Pallet\Models\BinLocation;
 use Fleetbase\Pallet\Models\CarrierEvent;
 use Fleetbase\Pallet\Models\Inventory;
@@ -152,7 +152,7 @@ test('lalamove: connecting an account checks the keys with Lalamove and says whi
     $account = ($this->connect)();
     $shape   = CarrierAccounts::shape($account);
     expect($account->status)->toBe('connected')->and($account->status_message)->toBe('Lalamove Singapore · Singapore · test mode')
-        ->and(json_encode($shape))->not->toContain('sk_test_secret')->and(DB::table('pallet_carrier_accounts')->where('uuid', $account->uuid)->value('credentials'))->not->toContain('sk_test_secret')
+        ->and(json_encode($shape))->not->toContain('sk_test_secret')->and(DB::table('carrier_accounts')->where('uuid', $account->uuid)->value('credentials'))->not->toContain('sk_test_secret')
         ->and($this->api->called('GET /v3/cities'))->toHaveCount(1)->and($this->api->calls[0][3])->toBe('rest.sandbox.lalamove.com');
 
     // Lalamove is told to call the extension's own address for this account, not Pallet's
@@ -469,7 +469,8 @@ test('lalamove: the empty call that tries an address, calls for nobody and calls
     // an order of the same keys that is not Pallet's (Fleet-Ops', say), and the wallet: taken, nothing changes
     ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', $event)->assertStatus(200)->assertJson(['updated' => 0]);
     ($this->hook)($account->public_id, 'WALLET_BALANCE_CHANGED', ['balance' => ['currency' => 'SGD', 'amount' => '100.00'], 'updatedAt' => '2026-12-18T07:00:00.00Z'])->assertStatus(200)->assertJson(['updated' => 0]);
-    CarrierAccounts::save(['is_enabled' => false], $account->public_id);
+    // an account that is turned off for everybody is no connection any more
+    \Fleetbase\Carriers\Accounts::save(['is_enabled' => false], $account->public_id);
     ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', $event)->assertStatus(404);
 });
 
@@ -615,40 +616,19 @@ test('lalamove: the client reads both shapes of error and tells temporary from f
         ->and($caught('3'))->status->toBe(0)->and($caught('3')->isTemporary())->toBeTrue()->and($caught('3')->isCredentials())->toBeFalse();
 });
 
-/* ── Keys kept by Fleet-Ops ──────────────────────────────────────────── */
+/* ── The account and the driver's position ─────────────────────────── */
 
-test('lalamove: an account can use the Lalamove keys Fleet-Ops already has, without a copy of them', function () {
-    Schema::dropIfExists('integrated_vendors');
-    Schema::create('integrated_vendors', function ($table) {
-        $table->increments('id');
-        $table->string('uuid', 191)->nullable();
-        $table->string('public_id', 191)->nullable();
-        $table->string('company_uuid', 191)->nullable();
-        $table->string('created_by_uuid', 191)->nullable();
-        $table->string('provider')->nullable();
-        $table->string('host')->nullable();
-        $table->string('namespace')->nullable();
-        $table->string('webhook_url')->nullable();
-        $table->json('credentials')->nullable();
-        $table->json('options')->nullable();
-        $table->boolean('sandbox')->default(false);
-        $table->timestamps();
-        $table->softDeletes();
-    });
-    $row = fn (string $company, string $provider, array $credentials, bool $sandbox = true) => DB::table('integrated_vendors')->insert(['uuid' => (string) Str::uuid(), 'public_id' => 'integrated_vendor_' . Str::random(6), 'company_uuid' => $company, 'provider' => $provider, 'credentials' => json_encode($credentials), 'options' => json_encode(['market' => 'SG']), 'sandbox' => $sandbox, 'created_at' => now()]);
-    $row($this->company, 'lalamove', ['api_key' => 'pk_test_abc', 'api_secret' => 'sk_test_secret']);
-    $row($this->company, 'lalamove', ['api_key' => 'pk_half']);                                    // not finished
-    $row($this->company, 'other', ['api_key' => 'x', 'api_secret' => 'y']);
-    $row((string) Str::uuid(), 'lalamove', ['api_key' => 'pk_theirs', 'api_secret' => 'sk_theirs']);   // another organization's
-    $offered = CarrierAccounts::page()['carriers'][0]['shared'];
-    expect($offered)->toHaveCount(1)->and($offered[0])->label->toBe('Fleet-Ops · Lalamove Singapore (test)')->is_sandbox->toBeTrue()->and($offered[0]['id'])->toStartWith('fleetops:integrated_vendor_')->and(json_encode($offered))->not->toContain('sk_test_secret');
+test('lalamove: a carrier account is the connection a call is checked against, and tracking says where the driver is', function () {
+    $account = ($this->connect)();
+    expect(Bridge::connection($account->public_id))->key->toBe('pk_test_abc')->market->toBe('SG')->isSandbox->toBeTrue()
+        ->and(Bridge::connection('carrier_account_nobody'))->toBeNull()->and(Bridge::connection('something_else'))->toBeNull();
 
-    $account = CarrierAccounts::save(['carrier' => 'lalamove', 'credentials_source' => $offered[0]['id'], 'values' => []]);
-    expect($account->status)->toBe('connected')->and($account->status_message)->toBe('Lalamove Singapore · Singapore · test mode')->and($account->secrets()['api_secret'] ?? '')->toBe('')
-        ->and(Bridge::connection($account->public_id))->key->toBe('pk_test_abc')->market->toBe('SG')->isSandbox->toBeTrue();
-    // and it works with them: rates, and a call from Lalamove signed with the shared secret
-    [$order] = ($this->packed)();
+    [$order]  = ($this->packed)();
     $shipment = ($this->ship)($order);
-    ($this->hook)($account->public_id, 'ORDER_STATUS_CHANGED', ['order' => ['orderId' => $shipment->carrier_reference, 'status' => 'PICKED_UP'], 'updatedAt' => now()->utc()->format('Y-m-d\TH:i:s.00\Z')])->assertJson(['updated' => 1]);
-    Schema::dropIfExists('integrated_vendors');
+    $id       = $shipment->carrier_reference;
+    $this->api->orders[$id] = ['status' => 'ON_GOING', 'driverId' => '80557'] + $this->api->orders[$id];
+    $this->api->drivers['80557'] = ['driverId' => '80557', 'name' => 'David Tan', 'phone' => '+6598765432', 'plateNumber' => 'SGX1234A', 'photo' => '', 'coordinates' => ['lat' => '1.30', 'lng' => '103.80', 'updatedAt' => '2026-12-18T07:00:00.00Z']];
+    $where = Carriers::get('lalamove')->track(CarrierAccounts::context($account), new Booking($id))->position;
+    expect($where['lat'])->toBe(1.3)->and($where['lng'])->toBe(103.8)->and($where['at']->toIso8601String())->toBe('2026-12-18T07:00:00+00:00')
+        ->and(Carriers::get('lalamove')->profile()->can('live_position'))->toBeTrue();
 });

@@ -1,6 +1,6 @@
 <?php
 
-namespace Fleetbase\Lalamove\Pallet;
+namespace Fleetbase\Lalamove\Carrier;
 
 use Fleetbase\Lalamove\Api\LalamoveClient;
 use Fleetbase\Lalamove\Api\LalamoveException;
@@ -8,25 +8,23 @@ use Fleetbase\Lalamove\Api\Markets;
 use Fleetbase\Lalamove\Api\WebhookEvent;
 use Fleetbase\Lalamove\Support\Orders;
 use Fleetbase\Lalamove\Webhooks\Hub;
-use Fleetbase\Pallet\Carriers\Account;
-use Fleetbase\Pallet\Carriers\Address;
-use Fleetbase\Pallet\Carriers\BaseCarrier;
-use Fleetbase\Pallet\Carriers\Booking;
-use Fleetbase\Pallet\Carriers\Capability;
-use Fleetbase\Pallet\Carriers\CarrierException;
-use Fleetbase\Pallet\Carriers\CarrierProfile;
-use Fleetbase\Pallet\Carriers\Field;
-use Fleetbase\Pallet\Carriers\Parcel;
-use Fleetbase\Pallet\Carriers\Rate;
-use Fleetbase\Pallet\Carriers\Requirement;
-use Fleetbase\Pallet\Carriers\SharedCredentials;
-use Fleetbase\Pallet\Carriers\ShipmentRequest;
-use Fleetbase\Pallet\Carriers\Tracking;
-use Fleetbase\Pallet\Carriers\TrackingEvent;
-use Fleetbase\Pallet\Carriers\TrackingStatus;
+use Fleetbase\Carriers\Account;
+use Fleetbase\Carriers\Address;
+use Fleetbase\Carriers\BaseCarrier;
+use Fleetbase\Carriers\Booking;
+use Fleetbase\Carriers\Capability;
+use Fleetbase\Carriers\CarrierException;
+use Fleetbase\Carriers\CarrierProfile;
+use Fleetbase\Carriers\Field;
+use Fleetbase\Carriers\Parcel;
+use Fleetbase\Carriers\Rate;
+use Fleetbase\Carriers\Requirement;
+use Fleetbase\Carriers\ShipmentRequest;
+use Fleetbase\Carriers\Tracking;
+use Fleetbase\Carriers\TrackingEvent;
+use Fleetbase\Carriers\TrackingStatus;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -84,7 +82,7 @@ class LalamoveCarrier extends BaseCarrier
             name: 'Lalamove',
             kind: CarrierProfile::COURIER,
             // one driver takes every carton of the shipment, so several parcels are one order
-            capabilities: [Capability::RATES, Capability::BOOK, Capability::CANCEL, Capability::TRACK, Capability::PROOF, Capability::MULTI_PARCEL],
+            capabilities: [Capability::RATES, Capability::BOOK, Capability::CANCEL, Capability::TRACK, Capability::LIVE_POSITION, Capability::PROOF, Capability::MULTI_PARCEL],
             fields: [
                 Field::text('api_key', 'API key')->required()->placeholder('pk_prod_…')->help('Keys of the test system start with pk_test and sk_test: turn on test mode for those.'),
                 Field::secret('api_secret', 'API secret')->required(),
@@ -183,36 +181,7 @@ class LalamoveCarrier extends BaseCarrier
             }
 
             // connected, but: the keys work and Lalamove will not be telling
-            throw CarrierException::notice('Lalamove could not reach this server at ' . Hub::url($account->id) . ', so it will not send updates. Orders are still followed: Pallet asks Lalamove for each one every few minutes.');
-        }
-    }
-
-    /**
-     * The keys of a Lalamove connection the organization already made in Fleet-Ops (an integrated vendor), so they are
-     * typed once. Fleet-Ops is optional: without it there is nothing to share.
-     */
-    public function sharedCredentials(string $companyUuid): array
-    {
-        $model = '\Fleetbase\FleetOps\Models\IntegratedVendor';
-        if (!class_exists($model)) {
-            return [];
-        }
-        try {
-            if (!Schema::connection((new $model())->getConnectionName())->hasTable('integrated_vendors')) {
-                return [];
-            }
-
-            return $model::where('company_uuid', $companyUuid)->where('provider', 'lalamove')->get()
-                ->filter(fn ($vendor) => data_get($vendor->credentials, 'api_key') && data_get($vendor->credentials, 'api_secret'))
-                ->map(function ($vendor) {
-                    $market = strtoupper((string) (data_get($vendor->options, 'market') ?: 'SG'));
-
-                    return new SharedCredentials('fleetops:' . $vendor->public_id, 'Fleet-Ops · Lalamove ' . Markets::name($market) . ((bool) $vendor->sandbox ? ' (test)' : ''), ['api_key' => data_get($vendor->credentials, 'api_key'), 'api_secret' => data_get($vendor->credentials, 'api_secret'), 'market' => $market], (bool) $vendor->sandbox);
-                })->values()->all();
-        } catch (\Throwable $failed) {
-            report($failed);
-
-            return [];
+            throw CarrierException::notice('Lalamove could not reach this server at ' . Hub::url($account->id) . ', so it will not send updates. Orders are still followed: Fleetbase asks Lalamove for each one every few minutes.');
         }
     }
 
@@ -540,6 +509,16 @@ class LalamoveCarrier extends BaseCarrier
         return [array_filter(['photo_url' => $state === 'DELIVERED' ? ($pod['image'] ?? null) : null, 'signature_url' => $state === 'SIGNED' ? ($pod['image'] ?? null) : null, 'note' => empty($pod['deliveredAt']) ? null : 'Handed over at ' . self::when($pod['deliveredAt'])->toIso8601String()]) ?: null, false];
     }
 
+    /** Where Lalamove says the driver is: `{lat, lng, updatedAt}` of the driver's details, or the `location` of a call. */
+    private static function position(mixed $place): ?array
+    {
+        if (!is_array($place) || !is_numeric($place['lat'] ?? null) || !is_numeric($place['lng'] ?? null)) {
+            return null;
+        }
+
+        return ['lat' => (float) $place['lat'], 'lng' => (float) $place['lng'], 'at' => empty($place['updatedAt']) ? null : self::when((string) $place['updatedAt'])];
+    }
+
     private static function driver(?array $driver): ?array
     {
         if (!$driver || !array_filter([$driver['name'] ?? null, $driver['phone'] ?? null, $driver['plateNumber'] ?? null])) {
@@ -577,6 +556,7 @@ class LalamoveCarrier extends BaseCarrier
             amount: $amount,
             currency: $currency,
             newReference: $newReference,
+            position: self::position($driver['coordinates'] ?? null),
         );
     }
 
@@ -627,7 +607,7 @@ class LalamoveCarrier extends BaseCarrier
             case WebhookEvent::DRIVER_ASSIGNED:
                 $driver = (array) ($event->data['driver'] ?? []);
 
-                return new Tracking(TrackingStatus::PENDING, [new TrackingEvent(TrackingStatus::PENDING, trim('Driver ' . ($driver['name'] ?? '') . ' is on the way to the pickup'), $at, 'DRIVER_ASSIGNED', null, null, "{$orderId}:DRIVER:" . ($driver['driverId'] ?? ''))], driver: self::driver($driver), reference: $orderId);
+                return new Tracking(TrackingStatus::PENDING, [new TrackingEvent(TrackingStatus::PENDING, trim('Driver ' . ($driver['name'] ?? '') . ' is on the way to the pickup'), $at, 'DRIVER_ASSIGNED', null, null, "{$orderId}:DRIVER:" . ($driver['driverId'] ?? ''))], driver: self::driver($driver), reference: $orderId, position: self::position($event->data['location'] ?? null));
             case WebhookEvent::AMOUNT_CHANGED:
                 $currency = (string) data_get($order, 'price.currency', '');
                 $total    = data_get($order, 'price.totalPrice');
