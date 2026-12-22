@@ -22,9 +22,9 @@ class FakeLalamove
     /** @var array<string, array> */
     public array $drivers = [];
     /** @var array<string, array{0: int, 1: array}|string> "METHOD /v3/path" (a * ends a prefix) → [status, body] or 'timeout' */
-    public array $fails = [];
+    public array $fails  = [];
     public array $prices = ['MOTORCYCLE' => '8.60', 'CAR' => '15.20', 'VAN' => '28.00'];
-    public int $next = 0;
+    public int $next     = 0;
 
     public function __construct(public string $key = 'pk_test_abc', public string $secret = 'sk_test_secret', public string $market = 'SG')
     {
@@ -94,14 +94,14 @@ class FakeLalamove
         $found = fn (?array $one) => $one === null ? Http::response(['errors' => [['id' => 'ERR_ORDER_NOT_FOUND', 'message' => 'Order not found']]], 404) : Http::response(['data' => $one], 200);
 
         return match (true) {
-            $method === 'GET' && $path === '/v3/cities'      => Http::response(['data' => $this->cities()], 200),
-            $method === 'PATCH' && $path === '/v3/webhook'   => Http::response(['data' => ['url' => $data['url'] ?? null]], 200),
-            $method === 'POST' && $path === '/v3/quotations' => $this->quote($data),
-            $method === 'POST' && $path === '/v3/orders'     => $this->place($data),
+            $method === 'GET' && $path === '/v3/cities'                                                => Http::response(['data' => $this->cities()], 200),
+            $method === 'PATCH' && $path === '/v3/webhook'                                             => Http::response(['data' => ['url' => $data['url'] ?? null]], 200),
+            $method === 'POST' && $path === '/v3/quotations'                                           => $this->quote($data),
+            $method === 'POST' && $path === '/v3/orders'                                               => $this->place($data),
             $method === 'GET' && preg_match('#^/v3/orders/([^/]+)/drivers/([^/]+)$#', $path, $m) === 1 => isset($this->drivers[$m[2]]) ? Http::response(['data' => $this->drivers[$m[2]]], 200) : Http::response(['errors' => [['id' => 'ERR_DRIVER_NOT_FOUND', 'message' => 'Driver not found']]], 403),
             $method === 'GET' && preg_match('#^/v3/orders/([^/]+)$#', $path, $m) === 1                 => $found($this->orders[$m[1]] ?? null),
             $method === 'DELETE' && preg_match('#^/v3/orders/([^/]+)$#', $path, $m) === 1              => $this->cancel($m[1]),
-            default => Http::response(['message' => 'Not found'], 404),
+            default                                                                                    => Http::response(['message' => 'Not found'], 404),
         };
     }
 
@@ -117,8 +117,8 @@ class FakeLalamove
         $n = ++$this->next;
 
         return Http::response(['data' => [
-            'quotationId' => "30{$n}", 'scheduleAt' => $data['scheduleAt'] ?? now()->utc()->format('Y-m-d\TH:i:s.00\Z'), 'expiresAt' => now()->addMinutes(5)->utc()->format('Y-m-d\TH:i:s.00\Z'),
-            'serviceType' => $service, 'specialRequests' => $data['specialRequests'] ?? [], 'language' => $data['language'], 'isRouteOptimized' => false,
+            'quotationId'    => "30{$n}", 'scheduleAt' => $data['scheduleAt'] ?? now()->utc()->format('Y-m-d\TH:i:s.00\Z'), 'expiresAt' => now()->addMinutes(5)->utc()->format('Y-m-d\TH:i:s.00\Z'),
+            'serviceType'    => $service, 'specialRequests' => $data['specialRequests'] ?? [], 'language' => $data['language'], 'isRouteOptimized' => false,
             'stops'          => array_map(fn (array $stop, int $at) => ['stopId' => "30{$n}-{$at}"] + $stop, $data['stops'], array_keys($data['stops'])),
             'priceBreakdown' => ['base' => $this->prices[$service], 'totalBeforeOptimization' => $this->prices[$service], 'totalExcludePriorityFee' => $this->prices[$service], 'total' => $this->prices[$service], 'currency' => 'SGD'],
             'distance'       => ['value' => '12300', 'unit' => 'm'],
@@ -132,10 +132,10 @@ class FakeLalamove
         }
         $id                = '1070000000' . (++$this->next);
         $this->orders[$id] = [
-            'orderId' => $id, 'quotationId' => $data['quotationId'], 'driverId' => '', 'shareLink' => "https://share.sandbox.lalamove.com/?SG{$id}", 'status' => 'ASSIGNING_DRIVER',
+            'orderId'        => $id, 'quotationId' => $data['quotationId'], 'driverId' => '', 'shareLink' => "https://share.sandbox.lalamove.com/?SG{$id}", 'status' => 'ASSIGNING_DRIVER',
             'priceBreakdown' => ['base' => '15.20', 'total' => '15.20', 'currency' => 'SGD', 'priorityFee' => '0'], 'distance' => ['value' => '12300', 'unit' => 'm'],
-            'stops'    => [['coordinates' => ['lat' => '1.3', 'lng' => '103.7'], 'address' => 'from', 'name' => $data['sender']['name'], 'phone' => $data['sender']['phone']], ['coordinates' => ['lat' => '1.28', 'lng' => '103.86'], 'address' => 'to', 'name' => $data['recipients'][0]['name'], 'phone' => $data['recipients'][0]['phone']] + (!empty($data['isPODEnabled']) ? ['POD' => ['status' => 'PENDING']] : [])],
-            'metadata' => $data['metadata'] ?? [],
+            'stops'          => [['coordinates' => ['lat' => '1.3', 'lng' => '103.7'], 'address' => 'from', 'name' => $data['sender']['name'], 'phone' => $data['sender']['phone']], ['coordinates' => ['lat' => '1.28', 'lng' => '103.86'], 'address' => 'to', 'name' => $data['recipients'][0]['name'], 'phone' => $data['recipients'][0]['phone']] + (!empty($data['isPODEnabled']) ? ['POD' => ['status' => 'PENDING']] : [])],
+            'metadata'       => $data['metadata'] ?? [],
         ];
 
         return Http::response(['data' => $this->orders[$id]], 201);

@@ -1,9 +1,53 @@
 {
-    "name": "fleetbase/lalamove",
+    "name": "Lalamove",
     "version": "0.1.0",
-    "description": "Lalamove for Fleetbase: an on-demand courier for Pallet shipments",
+    "description": "Lalamove for Fleetbase: an on-demand courier, as a carrier of Fleetbase",
     "license": "AGPL-3.0-or-later",
     "author": "Fleetbase Pte Ltd <hello@fleetbase.io>",
     "engine": "package.json",
-    "api": "composer.json"
+    "api": "composer.json",
+    "compat": {
+        "console": ">=0.10.0 <1.0.0",
+        "api": "^2.1"
+    },
+    "listing": {
+        "subtitle": "Lalamove as an on-demand courier: quotes per vehicle, booking and live tracking",
+        "description": "docs/listing.md",
+        "promotional_text": "Send orders to Lalamove from Fleet-Ops and Pallet: a price for each vehicle, booking in one click, the driver on the way and proof of delivery.",
+        "category": "transportation-management",
+        "tags": [
+            "lalamove",
+            "courier",
+            "on-demand",
+            "carrier",
+            "last-mile",
+            "tracking"
+        ],
+        "languages": [
+            "en"
+        ],
+        "icon": "motorcycle",
+        "hosting": "both",
+        "copyright": "Fleetbase Pte Ltd",
+        "links": {
+            "website": "https://fleetbase.io",
+            "support": "https://github.com/fleetbase/fleetbase/discussions",
+            "privacy": "https://fleetbase.io/privacy",
+            "terms": "https://fleetbase.io/terms"
+        },
+        "highlights": [
+            "A price for each Lalamove vehicle that can take the goods, from motorcycle to truck",
+            "Book now or for a pickup time, and cancel while Lalamove still allows it",
+            "Driver name, phone, plate and position as the order moves",
+            "Live updates by Lalamove's signed webhooks, with a regular check as a safety net",
+            "Proof of delivery photo or signature kept with the order"
+        ],
+        "setup_steps": [
+            "Copy the API key and secret from Developers in Lalamove's Partner Portal",
+            "In Fleet-Ops, open Connectivity, then Carriers, and connect Lalamove with the keys and market",
+            "Turn on test mode while you use sandbox keys",
+            "Make sure the Lalamove wallet holds credit",
+            "Send an order to Lalamove, or ship a sales order with it in Pallet"
+        ]
+    }
 }

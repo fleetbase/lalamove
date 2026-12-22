@@ -52,7 +52,7 @@ final class Markets
 
     /**
      * A phone number as Lalamove wants it (E.164: +6591234567), or null when it cannot be made into one. A number
-     * without a country code is taken to be the market's.
+     * without a country code is taken to be the market's; one of another country is not one Lalamove takes.
      */
     public static function phone(?string $number, string $market): ?string
     {
@@ -70,6 +70,11 @@ final class Markets
             $full = $digits;
         } else {
             $full = $dial . ltrim($digits, '0');
+        }
+
+        // Lalamove's drivers call numbers of the market only: one of another country is refused when the order is placed
+        if ($dial !== '' && !str_starts_with($full, $dial)) {
+            return null;
         }
 
         return preg_match('/^[1-9]\d{7,14}$/', $full) ? '+' . $full : null;

@@ -53,13 +53,13 @@ class LalamoveClient
      */
     public function call(string $method, string $path, ?array $data = null): array
     {
-        $method    = strtoupper($method);
-        $path      = self::VERSION . '/' . ltrim($path, '/');
-        $body      = $data === null ? '' : json_encode(['data' => $data], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $timestamp = (string) (int) floor(microtime(true) * 1000);
-        $requestId = (string) Str::uuid();
+        $method             = strtoupper($method);
+        $path               = self::VERSION . '/' . ltrim($path, '/');
+        $body               = $data === null ? '' : json_encode(['data' => $data], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $timestamp          = (string) (int) floor(microtime(true) * 1000);
+        $requestId          = (string) Str::uuid();
         $this->requestIds[] = $requestId;
-        $request = Http::timeout($this->timeout)->connectTimeout(min(5, $this->timeout))->acceptJson()->withHeaders([
+        $request            = Http::timeout($this->timeout)->connectTimeout(min(5, $this->timeout))->acceptJson()->withHeaders([
             'Authorization' => 'hmac ' . $this->key . ':' . $timestamp . ':' . self::sign($this->secret, $timestamp, $method, $path, $body),
             'Market'        => strtoupper($this->market),
             'Request-ID'    => $requestId,
@@ -103,7 +103,7 @@ class LalamoveClient
     }
 
     /**
-     * @param array<int, array{lat: float|string, lng: float|string, address: string}> $stops the pickup first
+     * @param array<int, array{lat: float|string, lng: float|string, address: string}>                       $stops the pickup first
      * @param array{scheduleAt?: ?string, specialRequests?: string[], isRouteOptimized?: bool, item?: array} $more
      */
     public function quotation(string $serviceType, array $stops, array $more = []): array
@@ -125,9 +125,9 @@ class LalamoveClient
     }
 
     /**
-     * @param array{stopId: string, name: string, phone: string}                             $sender
+     * @param array{stopId: string, name: string, phone: string}                                $sender
      * @param array<int, array{stopId: string, name: string, phone: string, remarks?: ?string}> $recipients
-     * @param array<string, scalar>                                                           $metadata   comes back on the order
+     * @param array<string, scalar>                                                             $metadata   comes back on the order
      */
     public function order(string $quotationId, array $sender, array $recipients, bool $isPodEnabled = false, array $metadata = []): array
     {
