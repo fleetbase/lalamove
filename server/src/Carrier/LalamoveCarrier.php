@@ -346,13 +346,13 @@ class LalamoveCarrier extends BaseCarrier
             $metres = is_numeric(data_get($quote, 'distance.value')) ? (float) data_get($quote, 'distance.value') * (data_get($quote, 'distance.unit') === 'mi' ? 1609.34 : 1) : null;
             $rates[] = new Rate(
                 service: (string) $vehicle['key'],
-                serviceName: (string) ($vehicle['description'] ?? '') ?: $this->profile()->serviceName($vehicle['key']) ?? Str::of($vehicle['key'])->lower()->replace('_', ' ')->ucfirst()->toString(),
+                serviceName: $this->profile()->serviceName($vehicle['key']) ?? Str::of($vehicle['key'])->lower()->replace('_', ' ')->ucfirst()->toString(),
                 amount: $this->minor($total, $currency),
                 currency: $currency,
                 id: (string) $quote['quotationId'],
                 expiresAt: empty($quote['expiresAt']) ? now()->addMinutes(5) : Carbon::parse($quote['expiresAt']),
                 note: implode(' · ', array_filter([$metres ? rtrim(rtrim(number_format($metres / 1000, 1, '.', ''), '0'), '.') . ' km' : null, $schedule ? 'Scheduled' : null, $extras ? implode(', ', $extras) : null])) ?: null,
-                meta: ['stops' => array_values(array_filter(array_map(fn ($stop) => is_array($stop) ? ($stop['stopId'] ?? null) : null, (array) ($quote['stops'] ?? [])))), 'schedule_at' => $schedule, 'special_requests' => $extras],
+                meta: ['description' => trim((string) ($vehicle['description'] ?? '')) ?: null, 'stops' => array_values(array_filter(array_map(fn ($stop) => is_array($stop) ? ($stop['stopId'] ?? null) : null, (array) ($quote['stops'] ?? [])))), 'schedule_at' => $schedule, 'special_requests' => $extras],
             );
         }
         if (!$rates && $refused) {
