@@ -1,7 +1,7 @@
 {
     "name": "fleetbase/lalamove-api",
-    "version": "0.1.0",
-    "description": "Lalamove for Fleetbase: an on-demand courier for Pallet shipments",
+    "version": "0.2.0",
+    "description": "Lalamove for Fleetbase: an on-demand courier, as a carrier of Fleetbase",
     "keywords": [
         "fleetbase",
         "fleetbase-extension",
@@ -19,15 +19,17 @@
     ],
     "require": {
         "php": "^8.2",
-        "fleetbase/core-api": "*"
+        "fleetbase/core-api": "^2.1.0"
     },
     "suggest": {
         "fleetbase/pallet-api": "Lalamove as a shipping carrier for sales orders",
         "fleetbase/fleetops-api": "An existing Lalamove connection's keys can be used instead of typing them again"
     },
     "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.34.1",
         "orchestra/testbench": "^10.0",
-        "pestphp/pest": "^3.0"
+        "pestphp/pest": "^3.0",
+        "phpstan/phpstan": "^2.0"
     },
     "autoload": {
         "psr-4": {
@@ -56,5 +58,15 @@
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
         }
+    },
+    "scripts": {
+        "lint": "php-cs-fixer fix -v",
+        "test:lint": "php-cs-fixer fix -v --dry-run",
+        "test:types": "phpstan analyse --ansi --memory-limit=-1",
+        "test:unit": "pest --colors=always",
+        "test": [
+            "@test:lint",
+            "@test:types"
+        ]
     }
 }

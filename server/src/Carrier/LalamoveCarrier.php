@@ -1,32 +1,30 @@
 <?php
 
-namespace Fleetbase\Lalamove\Pallet;
+namespace Fleetbase\Lalamove\Carrier;
 
+use Fleetbase\Carriers\Account;
+use Fleetbase\Carriers\Address;
+use Fleetbase\Carriers\BaseCarrier;
+use Fleetbase\Carriers\Booking;
+use Fleetbase\Carriers\Capability;
+use Fleetbase\Carriers\CarrierException;
+use Fleetbase\Carriers\CarrierProfile;
+use Fleetbase\Carriers\Field;
+use Fleetbase\Carriers\Parcel;
+use Fleetbase\Carriers\Rate;
+use Fleetbase\Carriers\Requirement;
+use Fleetbase\Carriers\ShipmentRequest;
+use Fleetbase\Carriers\Tracking;
+use Fleetbase\Carriers\TrackingEvent;
+use Fleetbase\Carriers\TrackingStatus;
 use Fleetbase\Lalamove\Api\LalamoveClient;
 use Fleetbase\Lalamove\Api\LalamoveException;
 use Fleetbase\Lalamove\Api\Markets;
 use Fleetbase\Lalamove\Api\WebhookEvent;
 use Fleetbase\Lalamove\Support\Orders;
 use Fleetbase\Lalamove\Webhooks\Hub;
-use Fleetbase\Pallet\Carriers\Account;
-use Fleetbase\Pallet\Carriers\Address;
-use Fleetbase\Pallet\Carriers\BaseCarrier;
-use Fleetbase\Pallet\Carriers\Booking;
-use Fleetbase\Pallet\Carriers\Capability;
-use Fleetbase\Pallet\Carriers\CarrierException;
-use Fleetbase\Pallet\Carriers\CarrierProfile;
-use Fleetbase\Pallet\Carriers\Field;
-use Fleetbase\Pallet\Carriers\Parcel;
-use Fleetbase\Pallet\Carriers\Rate;
-use Fleetbase\Pallet\Carriers\Requirement;
-use Fleetbase\Pallet\Carriers\SharedCredentials;
-use Fleetbase\Pallet\Carriers\ShipmentRequest;
-use Fleetbase\Pallet\Carriers\Tracking;
-use Fleetbase\Pallet\Carriers\TrackingEvent;
-use Fleetbase\Pallet\Carriers\TrackingStatus;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -77,14 +75,27 @@ class LalamoveCarrier extends BaseCarrier
         'ERR_TOO_MANY_STOPS'          => 'Lalamove takes fewer stops than this in one order.',
     ];
 
+    /** The carrier's mark as a square image, read once from the extension's own assets. */
+    private static function logo(): ?string
+    {
+        static $logo = false;
+        if ($logo === false) {
+            $bytes = @file_get_contents(__DIR__ . '/../../assets/lalamove-icon.png');
+            $logo  = $bytes ? 'data:image/png;base64,' . base64_encode($bytes) : null;
+        }
+
+        return $logo;
+    }
+
     public function profile(): CarrierProfile
     {
         return new CarrierProfile(
             key: self::KEY,
             name: 'Lalamove',
             kind: CarrierProfile::COURIER,
+            logo: self::logo(),
             // one driver takes every carton of the shipment, so several parcels are one order
-            capabilities: [Capability::RATES, Capability::BOOK, Capability::CANCEL, Capability::TRACK, Capability::PROOF, Capability::MULTI_PARCEL],
+            capabilities: [Capability::RATES, Capability::BOOK, Capability::CANCEL, Capability::TRACK, Capability::LIVE_POSITION, Capability::PROOF, Capability::MULTI_PARCEL],
             fields: [
                 Field::text('api_key', 'API key')->required()->placeholder('pk_prod_…')->help('Keys of the test system start with pk_test and sk_test: turn on test mode for those.'),
                 Field::secret('api_secret', 'API secret')->required(),
@@ -94,12 +105,12 @@ class LalamoveCarrier extends BaseCarrier
             // what Lalamove calls its vehicles almost everywhere; each city has its own list, which the rates are read from
             services: [
                 ['code' => 'MOTORCYCLE', 'name' => 'Motorcycle'], ['code' => 'SEDAN', 'name' => 'Sedan'], ['code' => 'CAR', 'name' => 'Car'], ['code' => 'MPV', 'name' => 'MPV'],
-                ['code' => 'VAN', 'name' => 'Van'], ['code' => 'TRUCK175', 'name' => 'Pickup truck'], ['code' => 'TRUCK330', 'name' => 'Truck (10 ft)'], ['code' => 'TRUCK550', 'name' => 'Truck (14 ft)'],
+                ['code' => 'VAN', 'name' => 'Van'], ['code'               => 'TRUCK175', 'name' => 'Pickup truck'], ['code' => 'TRUCK330', 'name' => 'Truck (10 ft)'], ['code' => 'TRUCK550', 'name' => 'Truck (14 ft)'],
             ],
             countries: Markets::codes(),
             requires: [Requirement::FROM_POINT, Requirement::TO_POINT, Requirement::FROM_PHONE, Requirement::TO_PHONE],
             hasSandbox: true,
-            description: 'A driver collects at the warehouse and delivers the same day.',
+            description: 'A driver collects at the pickup and delivers the same day.',
             help: 'The keys are in Lalamove’s Partner Portal, under Developers. The wallet of the account has to hold credit before orders can be placed.',
             helpUrl: 'https://partnerportal.lalamove.com',
             timeout: 15,
@@ -143,7 +154,13 @@ class LalamoveCarrier extends BaseCarrier
         return CarrierException::refused($words, $context);
     }
 
-    /** @template T @param callable(): T $call @return T */
+    /**
+     * @template T
+     *
+     * @param callable(): T $call
+     *
+     * @return T
+     */
     private function ask(callable $call): mixed
     {
         try {
@@ -160,7 +177,7 @@ class LalamoveCarrier extends BaseCarrier
         $client = $this->client($account);
         $cities = $this->ask(fn () => $client->cities());
         $names  = array_filter(array_map(fn (array $city) => $city['name'] ?? null, $cities));
-        Cache::put(self::citiesKey($client), $cities, now()->addHours(6));
+        Cache::put(self::citiesKey($client), $cities, Carbon::now()->addHours(6));
 
         return 'Lalamove ' . Markets::name($client->market) . ($names ? ' · ' . implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? ' and ' . (count($names) - 3) . ' more' : '') : '') . ($account->isSandbox ? ' · test mode' : '');
     }
@@ -183,36 +200,7 @@ class LalamoveCarrier extends BaseCarrier
             }
 
             // connected, but: the keys work and Lalamove will not be telling
-            throw CarrierException::notice('Lalamove could not reach this server at ' . Hub::url($account->id) . ', so it will not send updates. Orders are still followed: Pallet asks Lalamove for each one every few minutes.');
-        }
-    }
-
-    /**
-     * The keys of a Lalamove connection the organization already made in Fleet-Ops (an integrated vendor), so they are
-     * typed once. Fleet-Ops is optional: without it there is nothing to share.
-     */
-    public function sharedCredentials(string $companyUuid): array
-    {
-        $model = '\Fleetbase\FleetOps\Models\IntegratedVendor';
-        if (!class_exists($model)) {
-            return [];
-        }
-        try {
-            if (!Schema::connection((new $model())->getConnectionName())->hasTable('integrated_vendors')) {
-                return [];
-            }
-
-            return $model::where('company_uuid', $companyUuid)->where('provider', 'lalamove')->get()
-                ->filter(fn ($vendor) => data_get($vendor->credentials, 'api_key') && data_get($vendor->credentials, 'api_secret'))
-                ->map(function ($vendor) {
-                    $market = strtoupper((string) (data_get($vendor->options, 'market') ?: 'SG'));
-
-                    return new SharedCredentials('fleetops:' . $vendor->public_id, 'Fleet-Ops · Lalamove ' . Markets::name($market) . ((bool) $vendor->sandbox ? ' (test)' : ''), ['api_key' => data_get($vendor->credentials, 'api_key'), 'api_secret' => data_get($vendor->credentials, 'api_secret'), 'market' => $market], (bool) $vendor->sandbox);
-                })->values()->all();
-        } catch (\Throwable $failed) {
-            report($failed);
-
-            return [];
+            throw CarrierException::notice('Lalamove could not reach this server at ' . Hub::url($account->id) . ', so it will not send updates. Orders are still followed: Fleetbase asks Lalamove for each one every few minutes.');
         }
     }
 
@@ -231,7 +219,7 @@ class LalamoveCarrier extends BaseCarrier
             return $kept;
         }
         $cities = $this->ask(fn () => $client->cities());
-        Cache::put(self::citiesKey($client), $cities, now()->addHours(6));
+        Cache::put(self::citiesKey($client), $cities, Carbon::now()->addHours(6));
 
         return $cities;
     }
@@ -321,7 +309,7 @@ class LalamoveCarrier extends BaseCarrier
         }
 
         // a time that is (nearly) now is an order for now, which Lalamove takes without a time
-        return $at && $at->gt(now()->addMinutes(15)) ? $at->copy()->utc()->format('Y-m-d\TH:i:s.00\Z') : null;
+        return $at && $at->gt(Carbon::now()->addMinutes(15)) ? $at->copy()->utc()->format('Y-m-d\TH:i:s.00\Z') : null;
     }
 
     public function rates(Account $account, ShipmentRequest $request): array
@@ -361,16 +349,16 @@ class LalamoveCarrier extends BaseCarrier
             if (empty($quote['quotationId']) || $currency === '' || !is_numeric($total)) {
                 continue;
             }
-            $metres = is_numeric(data_get($quote, 'distance.value')) ? (float) data_get($quote, 'distance.value') * (data_get($quote, 'distance.unit') === 'mi' ? 1609.34 : 1) : null;
+            $metres  = is_numeric(data_get($quote, 'distance.value')) ? (float) data_get($quote, 'distance.value') * (data_get($quote, 'distance.unit') === 'mi' ? 1609.34 : 1) : null;
             $rates[] = new Rate(
                 service: (string) $vehicle['key'],
-                serviceName: (string) ($vehicle['description'] ?? '') ?: $this->profile()->serviceName($vehicle['key']) ?? Str::of($vehicle['key'])->lower()->replace('_', ' ')->ucfirst()->toString(),
+                serviceName: $this->profile()->serviceName($vehicle['key']) ?? Str::of($vehicle['key'])->lower()->replace('_', ' ')->ucfirst()->toString(),
                 amount: $this->minor($total, $currency),
                 currency: $currency,
                 id: (string) $quote['quotationId'],
-                expiresAt: empty($quote['expiresAt']) ? now()->addMinutes(5) : Carbon::parse($quote['expiresAt']),
+                expiresAt: empty($quote['expiresAt']) ? Carbon::now()->addMinutes(5) : Carbon::parse($quote['expiresAt']),
                 note: implode(' · ', array_filter([$metres ? rtrim(rtrim(number_format($metres / 1000, 1, '.', ''), '0'), '.') . ' km' : null, $schedule ? 'Scheduled' : null, $extras ? implode(', ', $extras) : null])) ?: null,
-                meta: ['stops' => array_values(array_filter(array_map(fn ($stop) => is_array($stop) ? ($stop['stopId'] ?? null) : null, (array) ($quote['stops'] ?? [])))), 'schedule_at' => $schedule, 'special_requests' => $extras],
+                meta: ['description' => trim((string) ($vehicle['description'] ?? '')) ?: null, 'stops' => array_values(array_filter(array_map(fn ($stop) => is_array($stop) ? ($stop['stopId'] ?? null) : null, (array) ($quote['stops'] ?? [])))), 'schedule_at' => $schedule, 'special_requests' => $extras],
             );
         }
         if (!$rates && $refused) {
@@ -392,9 +380,11 @@ class LalamoveCarrier extends BaseCarrier
         $from = Markets::phone($request->from->phone, $market);
         $to   = Markets::phone($request->to->phone, $market);
         if (!$from || !$to) {
-            $whose = $request->isReturn ? [!$from ? 'the customer’s' : null, !$to ? 'the warehouse’s' : null] : [!$from ? 'the warehouse’s' : null, !$to ? 'the customer’s' : null];
+            // named by what they are in the booking, whoever sends it: a warehouse, a shop or any place of an order
+            $stop  = fn (string $what, Address $address) => $what . ($address->name ? ' (' . Str::limit((string) $address->name, 40) . ')' : '');
+            $which = array_filter([!$from ? $stop('the pickup', $request->from) : null, !$to ? $stop('the drop-off', $request->to) : null]);
 
-            throw CarrierException::refused('Lalamove needs ' . implode(' and ', array_filter($whose)) . ' phone number with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
+            throw CarrierException::refused('Lalamove needs a ' . Markets::name($market) . ' phone number for ' . implode(' and ', $which) . ', with its country code, like +' . (Markets::ALL[$market]['dial'] ?? '65') . '…: the driver calls it.');
         }
 
         return [$from, $to];
@@ -411,14 +401,14 @@ class LalamoveCarrier extends BaseCarrier
     private function booking(array $order, ?Rate $rate, bool $hasProof): Booking
     {
         [$amount, $currency] = self::money($order, $this);
-        $status = (string) ($order['status'] ?? 'ASSIGNING_DRIVER');
+        $status              = (string) ($order['status'] ?? 'ASSIGNING_DRIVER');
 
         return new Booking(
             reference: (string) $order['orderId'],
             trackingUrl: ($order['shareLink'] ?? null) ?: null,
             amount: $amount,
             currency: $currency,
-            service: $rate?->service ?? (($order['serviceType'] ?? null) ?: null),
+            service: $rate->service ?? (($order['serviceType'] ?? null) ?: null),
             status: self::STATUSES[$status] ?? TrackingStatus::PENDING,
             meta: ['quotation_id' => $order['quotationId'] ?? $rate?->id, 'proof' => $hasProof, 'scheduled_at' => $rate?->meta['schedule_at'] ?? (($order['scheduleAt'] ?? null) ?: null)],
         );
@@ -466,7 +456,7 @@ class LalamoveCarrier extends BaseCarrier
         try {
             $order = $client->order(
                 (string) $rate->id,
-                ['stopId' => (string) $stops[0], 'name' => Str::limit((string) ($request->from->company ?: $request->from->name ?: 'Warehouse'), 60, ''), 'phone' => $from],
+                ['stopId' => (string) $stops[0], 'name' => Str::limit((string) ($request->from->company ?: $request->from->name ?: 'Pickup'), 60, ''), 'phone' => $from],
                 [['stopId' => (string) $stops[1], 'name' => Str::limit((string) ($request->to->name ?: $request->to->company ?: 'Customer'), 60, ''), 'phone' => $to, 'remarks' => Str::limit($remarks, 1500, '')]],
                 $hasProof,
                 ['reference' => $request->reference, 'number' => $request->number, 'platform' => 'fleetbase', 'product' => 'pallet'],
@@ -521,9 +511,9 @@ class LalamoveCarrier extends BaseCarrier
     private static function when(?string $at, ?string $seconds = null): Carbon
     {
         try {
-            return $at ? Carbon::parse($at) : ($seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now());
+            return $at ? Carbon::parse($at) : ($seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : Carbon::now());
         } catch (\Throwable) {
-            return $seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : now();
+            return $seconds && ctype_digit($seconds) ? Carbon::createFromTimestamp((int) $seconds) : Carbon::now();
         }
     }
 
@@ -540,11 +530,22 @@ class LalamoveCarrier extends BaseCarrier
         return [array_filter(['photo_url' => $state === 'DELIVERED' ? ($pod['image'] ?? null) : null, 'signature_url' => $state === 'SIGNED' ? ($pod['image'] ?? null) : null, 'note' => empty($pod['deliveredAt']) ? null : 'Handed over at ' . self::when($pod['deliveredAt'])->toIso8601String()]) ?: null, false];
     }
 
+    /** Where Lalamove says the driver is: `{lat, lng, updatedAt}` of the driver's details, or the `location` of a call. */
+    private static function position(mixed $place): ?array
+    {
+        if (!is_array($place) || !is_numeric($place['lat'] ?? null) || !is_numeric($place['lng'] ?? null)) {
+            return null;
+        }
+
+        return ['lat' => (float) $place['lat'], 'lng' => (float) $place['lng'], 'at' => empty($place['updatedAt']) ? null : self::when((string) $place['updatedAt'])];
+    }
+
     private static function driver(?array $driver): ?array
     {
         if (!$driver || !array_filter([$driver['name'] ?? null, $driver['phone'] ?? null, $driver['plateNumber'] ?? null])) {
             return null;
         }
+
         return ['name' => ($driver['name'] ?? null) ?: null, 'phone' => ($driver['phone'] ?? null) ?: null, 'vehicle' => null, 'plate' => ($driver['plateNumber'] ?? null) ?: null, 'photo_url' => ($driver['photo'] ?? null) ?: null];
     }
 
@@ -555,15 +556,15 @@ class LalamoveCarrier extends BaseCarrier
      */
     public function tracking(array $order, ?array $driver = null, ?Carbon $at = null, ?string $reference = null, ?string $newReference = null): Tracking
     {
-        $state           = (string) ($order['status'] ?? 'ASSIGNING_DRIVER');
-        $status          = self::STATUSES[$state] ?? TrackingStatus::PENDING;
+        $state            = (string) ($order['status'] ?? 'ASSIGNING_DRIVER');
+        $status           = self::STATUSES[$state] ?? TrackingStatus::PENDING;
         [$proof, $failed] = self::proof($order);
-        $orderId         = (string) ($order['orderId'] ?? $reference ?? '');
-        $events          = [new TrackingEvent($status, self::WORDS[$state] ?? Str::of($state)->lower()->replace('_', ' ')->ucfirst()->toString(), $at ?? now(), $state, null, null, "{$orderId}:{$state}:" . ($order['driverId'] ?? ''))];
+        $orderId          = (string) ($order['orderId'] ?? $reference ?? '');
+        $events           = [new TrackingEvent($status, self::WORDS[$state] ?? Str::of($state)->lower()->replace('_', ' ')->ucfirst()->toString(), $at ?? Carbon::now(), $state, null, null, "{$orderId}:{$state}:" . ($order['driverId'] ?? ''))];
         if ($failed && !TrackingStatus::isFinal($status)) {
             // the driver could not hand the goods over: somebody has to look
             $status   = TrackingStatus::EXCEPTION;
-            $events[] = new TrackingEvent($status, 'The driver could not deliver', $at ?? now(), 'POD_FAILED', null, null, "{$orderId}:POD_FAILED");
+            $events[] = new TrackingEvent($status, 'The driver could not deliver', $at ?? Carbon::now(), 'POD_FAILED', null, null, "{$orderId}:POD_FAILED");
         }
         [$amount, $currency] = self::money($order, $this);
 
@@ -577,6 +578,7 @@ class LalamoveCarrier extends BaseCarrier
             amount: $amount,
             currency: $currency,
             newReference: $newReference,
+            position: self::position($driver['coordinates'] ?? null),
         );
     }
 
@@ -627,7 +629,7 @@ class LalamoveCarrier extends BaseCarrier
             case WebhookEvent::DRIVER_ASSIGNED:
                 $driver = (array) ($event->data['driver'] ?? []);
 
-                return new Tracking(TrackingStatus::PENDING, [new TrackingEvent(TrackingStatus::PENDING, trim('Driver ' . ($driver['name'] ?? '') . ' is on the way to the pickup'), $at, 'DRIVER_ASSIGNED', null, null, "{$orderId}:DRIVER:" . ($driver['driverId'] ?? ''))], driver: self::driver($driver), reference: $orderId);
+                return new Tracking(TrackingStatus::PENDING, [new TrackingEvent(TrackingStatus::PENDING, trim('Driver ' . ($driver['name'] ?? '') . ' is on the way to the pickup'), $at, 'DRIVER_ASSIGNED', null, null, "{$orderId}:DRIVER:" . ($driver['driverId'] ?? ''))], driver: self::driver($driver), reference: $orderId, position: self::position($event->data['location'] ?? null));
             case WebhookEvent::AMOUNT_CHANGED:
                 $currency = (string) data_get($order, 'price.currency', '');
                 $total    = data_get($order, 'price.totalPrice');

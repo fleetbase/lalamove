@@ -70,7 +70,7 @@ final class WebhookEvent
     /** `data` written the way JavaScript's JSON.stringify would: compact, nothing escaped that need not be. */
     private static function rewritten(string $body): ?string
     {
-        $data = json_decode($body, false, 512, JSON_BIGINT_AS_STRING)?->data ?? null;
+        $data = json_decode($body, false, 512, JSON_BIGINT_AS_STRING)->data ?? null;
         if ($data === null) {
             return null;
         }
